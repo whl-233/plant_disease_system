@@ -2,12 +2,14 @@
 # -*- coding: utf-8 -*-
 
 from tqdm import tqdm
-
+import matplotlib.pyplot as plt
 import os
 import torch
 import torchvision
 import xml.etree.ElementTree as ET
-
+import random
+import cv2
+import numpy as np
 from PIL import Image
 
 from torch.utils.data import Dataset
@@ -321,9 +323,10 @@ scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
 num_epochs = 20
 
 best_val_loss = 999999
-
+train_loss_history = []
+val_loss_history = []
 early_stop_count = 0
-
+all_scores = []
 for epoch in range(num_epochs):
 
     print(
@@ -388,6 +391,9 @@ for epoch in range(num_epochs):
         "Train Loss:",
         round(train_loss,4)
     )
+    train_loss_history.append(
+        train_loss
+    )
 
     # --------------------------------
     # Validation
@@ -408,11 +414,14 @@ for epoch in range(num_epochs):
 
             targets = [
                 {
-                    k:v.to(device)
-                    for k,v in t.items()
+                    k: v.to(device)
+                    for k, v in t.items()
                 }
                 for t in targets
             ]
+
+            # loss
+            model.train()
 
             loss_dict = model(
                 images,
@@ -426,11 +435,31 @@ for epoch in range(num_epochs):
 
             val_loss += losses.item()
 
+            # -------------------
+            # 收集预测分数
+            # -------------------
+
+            model.eval()
+
+            outputs = model(images)
+
+            for output in outputs:
+                scores = output["scores"]
+
+                all_scores.extend(
+                    scores.cpu().numpy()
+                )
+
+            model.train()
+
     val_loss /= len(valid_loader)
 
     print(
         "Val Loss:",
         round(val_loss,4)
+    )
+    val_loss_history.append(
+        val_loss
     )
 
     scheduler.step(val_loss)
@@ -475,3 +504,195 @@ for epoch in range(num_epochs):
         break
 
 print("训练结束")
+
+
+os.makedirs(
+    "../analysis",
+    exist_ok=True
+)
+
+epochs = range(
+    1,
+    len(train_loss_history)+1
+)
+
+plt.figure(figsize=(8,5))
+
+plt.plot(
+    epochs,
+    train_loss_history,
+    marker="o",
+    label="Train Loss"
+)
+
+plt.plot(
+    epochs,
+    val_loss_history,
+    marker="s",
+    label="Val Loss"
+)
+
+plt.xlabel("Epoch")
+plt.ylabel("Loss")
+
+plt.title(
+    "FasterRCNN Training Curve"
+)
+
+plt.legend()
+
+plt.grid()
+
+plt.savefig(
+    "../analysis/detection_loss.png",
+    dpi=300
+)
+
+plt.close()
+
+print("检测Loss曲线已保存")
+
+# ====================================
+# Confidence Distribution
+# ====================================
+
+plt.figure(figsize=(8,5))
+
+plt.hist(
+    all_scores,
+    bins=20
+)
+
+plt.xlabel("Confidence Score")
+
+plt.ylabel("Count")
+
+plt.title(
+    "Detection Confidence Distribution"
+)
+
+plt.grid()
+
+plt.savefig(
+    "../analysis/confidence_distribution.png",
+    dpi=300
+)
+
+plt.close()
+
+print("置信度分布图已保存")
+
+# ====================================
+# Detection Grid
+# ====================================
+
+model.eval()
+
+sample_dir = "../PlantDoc_Detection/valid/images"
+
+image_list = [
+
+    f for f in os.listdir(sample_dir)
+
+    if f.endswith(".jpg")
+]
+
+random.shuffle(image_list)
+
+image_list = image_list[:9]
+
+grid_images = []
+
+for image_name in image_list:
+
+    image_path = os.path.join(
+        sample_dir,
+        image_name
+    )
+
+    image = Image.open(
+        image_path
+    ).convert("RGB")
+
+    tensor = T.ToTensor()(image)
+
+    tensor = tensor.to(device)
+
+    with torch.no_grad():
+
+        prediction = model(
+            [tensor]
+        )[0]
+
+    img = cv2.imread(image_path)
+
+    boxes = prediction["boxes"].cpu().numpy()
+
+    scores = prediction["scores"].cpu().numpy()
+
+    labels = prediction["labels"].cpu().numpy()
+
+    for box, score, label in zip(
+            boxes,
+            scores,
+            labels
+    ):
+
+        if score < 0.5:
+            continue
+
+        x1,y1,x2,y2 = map(
+            int,
+            box
+        )
+
+        cv2.rectangle(
+            img,
+            (x1,y1),
+            (x2,y2),
+            (0,0,255),
+            2
+        )
+
+        class_name = CLASSES[
+            label-1
+        ]
+
+        cv2.putText(
+            img,
+            f"{class_name}:{score:.2f}",
+            (x1,y1-10),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (0,0,255),
+            2
+        )
+
+    img = cv2.resize(
+        img,
+        (400,300)
+    )
+
+    grid_images.append(img)
+
+
+rows = []
+
+for i in range(0,9,3):
+
+    row = np.hstack(
+        grid_images[i:i+3]
+    )
+
+    rows.append(row)
+
+grid = np.vstack(rows)
+
+cv2.imwrite(
+
+    "../analysis/detection_grid.png",
+
+    grid
+)
+
+print("检测九宫格已保存")

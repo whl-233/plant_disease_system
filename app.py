@@ -419,7 +419,7 @@ def detect():
         scores
     ):
 
-        if score < 0.23:
+        if score < 0.20:
             continue
 
         xmin, ymin, xmax, ymax = map(

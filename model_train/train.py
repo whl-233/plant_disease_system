@@ -7,7 +7,10 @@ from torchvision.models import efficientnet_b0
 
 from torch.utils.data import DataLoader
 from tqdm import tqdm
-
+import matplotlib.pyplot as plt
+import numpy as np
+from sklearn.metrics import confusion_matrix
+from sklearn.metrics import ConfusionMatrixDisplay
 # =========================
 # 1. 数据集路径
 # =========================
@@ -120,6 +123,10 @@ optimizer = torch.optim.Adam(
 
 best_acc = 0
 
+train_acc_history = []
+val_acc_history = []
+loss_history = []
+
 for epoch in range(EPOCHS):
 
     model.train()
@@ -159,6 +166,12 @@ for epoch in range(EPOCHS):
 
     train_acc = 100. * correct / total
 
+    avg_loss = running_loss / len(train_loader)
+
+    loss_history.append(avg_loss)
+
+    train_acc_history.append(train_acc)
+
     print(f"\nTrain Acc: {train_acc:.2f}%")
 
     # =====================
@@ -188,7 +201,7 @@ for epoch in range(EPOCHS):
     val_acc = 100. * correct / total
 
     print(f"Val Acc: {val_acc:.2f}%")
-
+    val_acc_history.append(val_acc)
     # =====================
     # 保存最好模型
     # =====================
@@ -206,3 +219,121 @@ for epoch in range(EPOCHS):
 
 print("\n训练完成")
 print("最佳准确率：", best_acc)
+
+os.makedirs("../analysis", exist_ok=True)
+
+epochs = range(
+    1,
+    len(train_acc_history) + 1
+)
+
+# ==========================
+# Accuracy曲线
+# ==========================
+
+plt.figure(figsize=(8,5))
+
+plt.plot(
+    epochs,
+    train_acc_history,
+    marker="o",
+    label="Train Acc"
+)
+
+plt.plot(
+    epochs,
+    val_acc_history,
+    marker="s",
+    label="Val Acc"
+)
+
+plt.xlabel("Epoch")
+plt.ylabel("Accuracy (%)")
+plt.title("Classification Accuracy")
+
+plt.legend()
+
+plt.grid()
+
+plt.savefig(
+    "../analysis/classification_accuracy.png",
+    dpi=300
+)
+
+plt.close()
+
+# ==========================
+# Loss曲线
+# ==========================
+
+plt.figure(figsize=(8,5))
+
+plt.plot(
+    epochs,
+    loss_history,
+    marker="o"
+)
+
+plt.xlabel("Epoch")
+plt.ylabel("Loss")
+
+plt.title("Classification Loss")
+
+plt.grid()
+
+plt.savefig(
+    "../analysis/classification_loss.png",
+    dpi=300
+)
+
+plt.close()
+
+print("分类训练曲线已保存")
+
+all_labels = []
+all_preds = []
+
+model.eval()
+
+with torch.no_grad():
+
+    for images, labels in val_loader:
+
+        images = images.to(device)
+
+        outputs = model(images)
+
+        _, predicted = outputs.max(1)
+
+        all_labels.extend(
+            labels.numpy()
+        )
+
+        all_preds.extend(
+            predicted.cpu().numpy()
+        )
+
+cm = confusion_matrix(
+    all_labels,
+    all_preds
+)
+
+disp = ConfusionMatrixDisplay(
+    confusion_matrix=cm,
+    display_labels=classes
+)
+
+fig, ax = plt.subplots(
+    figsize=(8,8)
+)
+
+disp.plot(ax=ax)
+
+plt.savefig(
+    "../analysis/confusion_matrix.png",
+    dpi=300
+)
+
+plt.close()
+
+print("混淆矩阵已保存")
